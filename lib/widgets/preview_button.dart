@@ -6,12 +6,17 @@ import 'package:mornye/models/track.dart';
 import 'package:mornye/providers/music_player_provider.dart';
 import 'package:mornye/providers/preview_player_provider.dart';
 import 'package:mornye/providers/settings_provider.dart';
+import 'package:mornye/services/preview_lookup_service.dart';
 import 'package:mornye/theme/mornye_theme.dart';
 import 'package:mornye/utils/desktop_platform.dart';
 import 'package:mornye/widgets/app_icon_button.dart';
 import 'package:mornye/widgets/app_loading_indicator.dart';
 
-class PreviewButton extends ConsumerWidget {
+/// One shared lookup so every row reuses the same cache instead of asking
+/// iTunes/Deezer again for a track another row already resolved.
+final _previewLookup = PreviewLookupService();
+
+class PreviewButton extends ConsumerStatefulWidget {
   final Track track;
   final double size;
 
@@ -34,30 +39,80 @@ class PreviewButton extends ConsumerWidget {
     this.onPreview,
   });
 
-  BoxConstraints get _constraints => dense
+  @override
+  ConsumerState<PreviewButton> createState() => _PreviewButtonState();
+}
+
+class _PreviewButtonState extends ConsumerState<PreviewButton> {
+  /// Whether a public preview is currently being looked up for this track.
+  bool _resolving = false;
+
+  /// Preview URL found by the lookup service for a track whose extension
+  /// supplied none. Kept so the button stays in sync with the preview
+  /// player (play/pause icon) after the lookup, instead of resolving again
+  /// on every tap.
+  String? _resolvedUrl;
+
+  Track get _track => widget.track;
+
+  /// The URL this button plays: the resolved lookup URL when there is one,
+  /// otherwise the extension's own preview link.
+  String? get _effectiveUrl => _resolvedUrl ?? _track.previewUrl;
+
+  BoxConstraints get _constraints => widget.dense
       ? const BoxConstraints(minWidth: 32, minHeight: 32)
       : const BoxConstraints(minWidth: 48, minHeight: 48);
 
-  ButtonStyle? get _style => dense
+  ButtonStyle? get _style => widget.dense
       ? IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap)
       : null;
 
-  Future<void> _onPressed(BuildContext context, WidgetRef ref) async {
-    if (!ref.read(previewPlayerProvider).isActiveUrl(track.previewUrl)) {
-      onPreview?.call();
+  void _showUnavailable() {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(context.l10n.previewUnavailable)));
+  }
+
+  Future<void> _onPressed() async {
+    if (_resolving) return;
+    if (!ref.read(previewPlayerProvider).isActiveUrl(_effectiveUrl)) {
+      widget.onPreview?.call();
     }
+
+    // The extension's own preview when it has one, otherwise the URL this
+    // button already resolved for the track.
+    final direct = _track.previewUrl?.trim() ?? '';
+    String? url = _resolvedUrl ?? (direct.isEmpty ? null : direct);
+    if (url == null) {
+      setState(() => _resolving = true);
+      try {
+        url = await _previewLookup.findPreviewUrl(_track);
+      } catch (_) {
+        url = null;
+      }
+      if (!mounted) return;
+      setState(() {
+        _resolving = false;
+        _resolvedUrl = url;
+      });
+      if (url == null) {
+        _showUnavailable();
+        return;
+      }
+    }
+
     try {
       await ref
           .read(previewPlayerProvider.notifier)
           .toggle(
-            track.previewUrl,
-            refresh: () => ref.read(previewLinkRefreshProvider)(track),
+            url,
+            refresh: () => ref.read(previewLinkRefreshProvider)(_track),
+            title: _track.name,
+            artist: _track.artistName,
+            coverUrl: _track.coverUrl,
           );
     } catch (_) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(context.l10n.previewUnavailable)));
+      _showUnavailable();
     }
   }
 
@@ -67,14 +122,14 @@ class PreviewButton extends ConsumerWidget {
   bool _isCurrentMainTrack(MediaItem? item) {
     if (item == null) return false;
     String norm(String? s) => (s ?? '').toLowerCase().trim();
-    return norm(item.title) == norm(track.name) &&
-        norm(item.artist) == norm(track.artistName);
+    return norm(item.title) == norm(_track.name) &&
+        norm(item.artist) == norm(_track.artistName);
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final filled = overArtwork && !context.isMornye;
+    final filled = widget.overArtwork && !context.isMornye;
 
     // When the built-in player is currently on this track, mirror and control
     // it (consistent with the mini player) rather than the preview snippet.
@@ -97,7 +152,7 @@ class PreviewButton extends ConsumerWidget {
         );
       }
       return AppIconButton(
-        iconSize: size,
+        iconSize: widget.size,
         padding: EdgeInsets.zero,
         constraints: _constraints,
         style: _style,
@@ -119,22 +174,28 @@ class PreviewButton extends ConsumerWidget {
     final exclusive =
         isDesktopPlatform &&
         ref.watch(settingsProvider.select((s) => s.exclusiveOutput));
-    if (!track.hasPreview || exclusive) return const SizedBox.shrink();
+    if (exclusive) return const SizedBox.shrink();
     // A link that did not play is not offered a second time.
     final unavailable = ref.watch(
       previewUnavailableLinksProvider.select(
-        (links) => links.contains(track.previewUrl?.trim()),
+        (links) =>
+            links.contains(_track.previewUrl?.trim()) ||
+            (_resolvedUrl != null && links.contains(_resolvedUrl)),
       ),
     );
     if (unavailable) return const SizedBox.shrink();
 
-    final status = ref.watch(
+    // The button is always shown now: tracks without an extension preview
+    // resolve one on tap through the lookup service, instead of the button
+    // disappearing entirely for those sources.
+    final effectiveUrl = _effectiveUrl;
+    final watchedStatus = ref.watch(
       previewPlayerProvider.select(
-        (state) => state.isActiveUrl(track.previewUrl)
-            ? state.status
-            : PreviewStatus.idle,
+        (state) =>
+            state.isActiveUrl(effectiveUrl) ? state.status : PreviewStatus.idle,
       ),
     );
+    final status = _resolving ? PreviewStatus.loading : watchedStatus;
 
     if (filled) {
       return AppIconButton.filled(
@@ -154,7 +215,7 @@ class PreviewButton extends ConsumerWidget {
           PreviewStatus.paused ||
           PreviewStatus.idle => context.l10n.previewPlay,
         },
-        onPressed: () => _onPressed(context, ref),
+        onPressed: _onPressed,
       );
     }
 
@@ -163,7 +224,7 @@ class PreviewButton extends ConsumerWidget {
     switch (status) {
       case PreviewStatus.loading:
         icon = AppLoadingIndicator(
-          size: size * 0.7,
+          size: widget.size * 0.7,
           strokeWidth: 2,
           color: colorScheme.primary,
         );
@@ -190,13 +251,13 @@ class PreviewButton extends ConsumerWidget {
     }
 
     return AppIconButton(
-      iconSize: size,
+      iconSize: widget.size,
       padding: EdgeInsets.zero,
       constraints: _constraints,
       style: _style,
       icon: icon,
       tooltip: tooltip,
-      onPressed: () => _onPressed(context, ref),
+      onPressed: _onPressed,
     );
   }
 }

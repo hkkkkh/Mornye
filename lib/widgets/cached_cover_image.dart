@@ -122,7 +122,7 @@ class CachedCoverImage extends StatelessWidget {
     // placeholder off the decoded cover avoids fading the cover in over
     // the page, which would flash the page between the two.
     final dissolve = fadeInDuration == null && placeholder != null;
-    final image = CachedNetworkImage(
+    final image = _RetryingCoverImage(
       imageUrl: imageUrl,
       width: width,
       height: height,
@@ -130,7 +130,6 @@ class CachedCoverImage extends StatelessWidget {
       alignment: alignment,
       memCacheWidth: autoMemCacheWidth,
       memCacheHeight: autoMemCacheHeight,
-      cacheManager: CoverCacheManager.instance,
       fadeInDuration: dissolve ? Duration.zero : fade.duration,
       fadeInCurve: fade.curve,
       fadeOutDuration: dissolve ? fade.duration : fadeOutDuration,
@@ -150,13 +149,114 @@ class CachedCoverImage extends StatelessWidget {
 
   static int? _cacheExtentForLogicalSize(BuildContext context, double? size) {
     if (size == null || !size.isFinite || size <= 0) return null;
-    final dpr = MediaQuery.devicePixelRatioOf(
-      context,
-    ).clamp(1.0, 3.0).toDouble();
+    final dpr = MediaQuery.devicePixelRatioOf(context)
+        .clamp(1.0, 3.0)
+        .toDouble();
     return (size * dpr)
         .round()
         .clamp(_defaultMinCacheExtent, _defaultMaxCacheExtent)
         .toInt();
+  }
+}
+
+/// A [CachedNetworkImage] that retries a failed download on its own.
+///
+/// A cover that failed on a slow first attempt (cold connection, transient
+/// network hiccup) used to stay blank until the screen was rebuilt — the
+/// user had to leave the app and come back for the cover to appear. This
+/// retries up to 2 extra times with a short growing delay, then gives up
+/// and shows the error widget as before. A new URL resets the attempts.
+class _RetryingCoverImage extends StatefulWidget {
+  const _RetryingCoverImage({
+    required this.imageUrl,
+    this.width,
+    this.height,
+    this.fit = BoxFit.cover,
+    this.alignment = Alignment.center,
+    this.memCacheWidth,
+    this.memCacheHeight,
+    this.fadeInDuration = Duration.zero,
+    this.fadeInCurve = Curves.easeIn,
+    this.fadeOutDuration = Duration.zero,
+    this.fadeOutCurve = Curves.easeOut,
+    this.useOldImageOnUrlChange = false,
+    this.filterQuality = FilterQuality.low,
+    this.errorWidget,
+    this.placeholder,
+  });
+
+  final String imageUrl;
+  final double? width;
+  final double? height;
+  final BoxFit fit;
+  final Alignment alignment;
+  final int? memCacheWidth;
+  final int? memCacheHeight;
+  final Duration fadeInDuration;
+  final Curve fadeInCurve;
+  final Duration fadeOutDuration;
+  final Curve fadeOutCurve;
+  final bool useOldImageOnUrlChange;
+  final FilterQuality filterQuality;
+  final Widget Function(BuildContext, String, Object)? errorWidget;
+  final Widget Function(BuildContext, String)? placeholder;
+
+  @override
+  State<_RetryingCoverImage> createState() => _RetryingCoverImageState();
+}
+
+class _RetryingCoverImageState extends State<_RetryingCoverImage> {
+  static const _maxRetries = 2;
+  int _attempt = 0;
+  Timer? _retryTimer;
+
+  @override
+  void didUpdateWidget(covariant _RetryingCoverImage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.imageUrl != widget.imageUrl) {
+      _retryTimer?.cancel();
+      _retryTimer = null;
+      _attempt = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _retryTimer?.cancel();
+    super.dispose();
+  }
+
+  void _onError(Object error) {
+    if (_attempt >= _maxRetries || !mounted) return;
+    _retryTimer?.cancel();
+    _retryTimer = Timer(Duration(seconds: 1 + _attempt), () {
+      if (!mounted) return;
+      setState(() => _attempt++);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return CachedNetworkImage(
+      key: ValueKey(_attempt),
+      imageUrl: widget.imageUrl,
+      width: widget.width,
+      height: widget.height,
+      fit: widget.fit,
+      alignment: widget.alignment,
+      memCacheWidth: widget.memCacheWidth,
+      memCacheHeight: widget.memCacheHeight,
+      cacheManager: CoverCacheManager.instance,
+      fadeInDuration: widget.fadeInDuration,
+      fadeInCurve: widget.fadeInCurve,
+      fadeOutDuration: widget.fadeOutDuration,
+      fadeOutCurve: widget.fadeOutCurve,
+      useOldImageOnUrlChange: widget.useOldImageOnUrlChange,
+      filterQuality: widget.filterQuality,
+      errorWidget: widget.errorWidget,
+      placeholder: widget.placeholder,
+      errorListener: _onError,
+    );
   }
 }
 
@@ -743,9 +843,8 @@ Future<void> prepareTrackDetailsCover(
 Future<String?> trackDetailsEmbeddedCover(String filePath) async {
   if (filePath.startsWith('network://')) return null;
   try {
-    return await DownloadedEmbeddedCoverResolver.resolveOrExtract(
-      filePath,
-    ).timeout(const Duration(milliseconds: 300));
+    return await DownloadedEmbeddedCoverResolver.resolveOrExtract(filePath)
+        .timeout(const Duration(milliseconds: 300));
   } catch (_) {
     return null;
   }
