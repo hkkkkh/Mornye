@@ -264,9 +264,20 @@ extension _HomeTabSearchResultsUI on _HomeTabState {
     final buckets = _getSearchResultBuckets(tracks);
     final realTracks = buckets.realTracks;
     final realTrackIndexes = buckets.realTrackIndexes;
-    final albumItems = buckets.albumItems;
-    final playlistItems = buckets.playlistItems;
-    final artistItems = buckets.artistItems;
+    // Sorting used to apply only to the Songs section, so picking a sort
+    // order left the Artists/Albums/Playlists sections above it visibly
+    // unchanged. Sort every section with the same option.
+    List<Track> sortSection(List<Track> items) => sortHomeSearchItems<Track>(
+      items: items,
+      option: _searchSortOption,
+      nameOf: (t) => t.name,
+      artistOf: (t) => t.artistName,
+      durationOf: (t) => t.duration,
+      dateOf: (t) => t.releaseDate,
+    );
+    final albumItems = sortSection(buckets.albumItems);
+    final playlistItems = sortSection(buckets.playlistItems);
+    final artistItems = sortSection(buckets.artistItems);
 
     final sortedTrackResults = _sortTrackResults(realTracks, realTrackIndexes);
     final sortedTracks = sortedTrackResults.tracks;
@@ -824,7 +835,7 @@ extension _HomeTabSearchResultsUI on _HomeTabState {
       for (final filter in filters)
         filterChip(
           filter.id,
-          filter.label ?? filter.id,
+          SearchFilterLabels.label(context, filter),
           icon: filter.icon == null ? null : _getFilterIcon(filter.icon!),
         ),
     ];
@@ -917,7 +928,7 @@ extension _HomeTabSearchResultsUI on _HomeTabState {
                               icon: filter.icon == null
                                   ? null
                                   : mornyeIconFor(_getFilterIcon(filter.icon!)),
-                              label: filter.label ?? filter.id,
+                              label: SearchFilterLabels.label(context, filter),
                               selected: selectedFilter == filter.id,
                               onPressed: () =>
                                   Navigator.pop(menuContext, filter.id),
