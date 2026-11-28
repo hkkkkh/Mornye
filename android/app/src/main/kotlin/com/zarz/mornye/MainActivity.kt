@@ -7,8 +7,10 @@ import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.WindowCompat
@@ -59,6 +61,9 @@ class MainActivity: FlutterFragmentActivity() {
     private val LARGE_JSON_RESULT_FILE_KEY = "__json_file"
     private val LARGE_JSON_RESULT_FILE_THRESHOLD_BYTES = 256 * 1024
     private var keyboardDismissalPending = false
+    // Diagnostic counter: how many volume-key presses dispatchKeyEvent
+    // actually intercepted (proves on the device whether the keys reach us).
+    internal var volumeKeyEventCount = 0
     internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     internal var backendChannel: MethodChannel? = null
     internal var audioOutputChannel: MethodChannel? = null
@@ -67,6 +72,7 @@ class MainActivity: FlutterFragmentActivity() {
     private val nativeBackendMethods = setOf(
         "isAndroidTv",
         "getAndroidSdkVersion",
+        "getVolumeDiagnostics",
         "setScreenAwake",
         "isCharging",
         "getBackendImplementations",
@@ -386,6 +392,11 @@ class MainActivity: FlutterFragmentActivity() {
         // delegate looks it up by cached id (see getCachedEngineId above).
         AudioServicePlugin.getFlutterEngine(this)
         super.onCreate(savedInstanceState)
+        // Hardware volume keys adjust the music stream while the app is in
+        // the foreground, so they control playback volume even when no
+        // player currently holds audio focus (e.g. a preview, whose deck
+        // only mirrors the system volume).
+        volumeControlStream = AudioManager.STREAM_MUSIC
         requestHighestRefreshRate()
         handleVerificationNotificationIntent(intent)
         handleExtensionOAuthIntent(intent)
@@ -439,6 +450,42 @@ class MainActivity: FlutterFragmentActivity() {
     override fun onStop() {
         keyboardDismissalPending = !isTelevisionDevice()
         super.onStop()
+    }
+
+    // Force the hardware volume keys to the music stream while the app is
+    // in the foreground. Relying on audio focus alone was not enough on
+    // this phone: the keys changed another stream's percentage while the
+    // song's loudness stayed the same. dispatchKeyEvent runs before the
+    // views (FlutterView consumes volume keys, so onKeyDown never saw
+    // them); intercepting here makes the keys always adjust the music
+    // stream (and the preview follows it), except during a phone call,
+    // where they keep controlling the call.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val keyCode = event.keyCode
+        // One step per press: dispatchKeyEvent also fires for ACTION_UP,
+        // while the old onKeyDown only ever saw the down event.
+        if (event.action == KeyEvent.ACTION_DOWN &&
+            (keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
+                keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
+        ) {
+            val audioManager =
+                getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            if (audioManager.mode != AudioManager.MODE_IN_CALL) {
+                val direction = if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                    AudioManager.ADJUST_RAISE
+                } else {
+                    AudioManager.ADJUST_LOWER
+                }
+                audioManager.adjustStreamVolume(
+                    AudioManager.STREAM_MUSIC,
+                    direction,
+                    AudioManager.FLAG_SHOW_UI,
+                )
+                volumeKeyEventCount++
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -555,6 +602,8 @@ class MainActivity: FlutterFragmentActivity() {
                         }
                         "setScreenAwake" -> handleSetScreenAwake(call, result)
                         "isCharging" -> handleIsCharging(call, result)
+                        "getVolumeDiagnostics" ->
+                            handleVolumeDiagnostics(call, result)
                         "consumeVerificationNotification" -> handleConsumeVerificationNotification(call, result)
                         "ensureInstallMarker" -> handleEnsureInstallMarker(call, result)
                         "prepareRuntimeState" -> handlePrepareRuntimeState(call, result, selectedBackend)
