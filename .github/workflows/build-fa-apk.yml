@@ -1,3 +1,4 @@
+# fa11 build re-trigger 2026-11-29
 # Build the Persian (fa) Mornye APK on the fork and publish it as a release
 # asset. Lite build only (no Discord SDK, arm64 only), mirroring the
 # repo's own CI android job but without the Discord step and without tests.
