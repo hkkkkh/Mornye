@@ -70,6 +70,8 @@ internal object RustCoreBackend : CoreBackend {
     internal var loggingEnabled = false
     internal var allowPrivateNetwork = false
     internal var allowHttpFallback = false
+    internal var relayEnabled = false
+    internal var relayBaseUrl = ""
     internal var fallbackProviders: List<String>? = null
     internal var runtimeState: Pair<String, String>? = null
     internal val directoryScopes = mutableMapOf<String, AutoCloseable>()
@@ -216,6 +218,7 @@ internal object RustCoreBackend : CoreBackend {
                 environment.setAllowedDownloadDirectories(allowedDirectories.distinct())
                 environment.setAllowPrivateNetwork(allowPrivateNetwork)
                 environment.setNetworkCompatibilityOptions(allowHttpFallback, false)
+                environment.setRelayOptions(relayEnabled, relayBaseUrl)
                 environment.logBuffer().use { it.setEnabled(loggingEnabled) }
                 preparedRuntime?.let { environment.setRuntimeState(it.second) }
             }

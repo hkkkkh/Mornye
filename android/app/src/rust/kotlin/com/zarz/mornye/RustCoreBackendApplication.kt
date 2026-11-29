@@ -87,7 +87,7 @@ internal fun RustCoreBackend.dispatchApplication(method: String, arguments: Any?
             null
         }
         "setLoggingEnabled", "setAllowPrivateNetwork", "setDownloadFallbackExtensionIds",
-        "setNetworkCompatibilityOptions",
+        "setNetworkCompatibilityOptions", "setRelayOptions",
         "setLyricsProviders", "setLyricsFetchOptions" -> synchronized(this) {
             when (method) {
                 "setLoggingEnabled" -> {
@@ -101,6 +101,13 @@ internal fun RustCoreBackend.dispatchApplication(method: String, arguments: Any?
                     val allowed = args["allowed"] as? Boolean ?: false
                     manager?.environment()?.use { it.setAllowPrivateNetwork(allowed) }
                     allowPrivateNetwork = allowed
+                }
+                "setRelayOptions" -> {
+                    val enabled = args["enabled"] as? Boolean ?: false
+                    val baseUrl = string("base_url")
+                    manager?.environment()?.use { it.setRelayOptions(enabled, baseUrl) }
+                    relayEnabled = enabled
+                    relayBaseUrl = baseUrl
                 }
                 "setNetworkCompatibilityOptions" -> {
                     val allowed = args["allow_http"] as? Boolean ?: false
