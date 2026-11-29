@@ -281,6 +281,17 @@ class _DownloadSettingsPageState extends ConsumerState<DownloadSettingsPage> {
                       LocalNetworkAccess.instance.ensureGranted().ignore();
                     }
                   },
+                ),
+                SettingsSwitchItem(
+                  icon: Icons.hub_outlined,
+                  title: context.l10n.downloadRelayEnabled,
+                  subtitle: settings.relayEnabled
+                      ? context.l10n.downloadRelayEnabledEnabled
+                      : context.l10n.downloadRelayEnabledDisabled,
+                  value: settings.relayEnabled,
+                  onChanged: (value) => ref
+                      .read(settingsProvider.notifier)
+                      .setRelayEnabled(value),
                   showDivider: false,
                 ),
               ],
