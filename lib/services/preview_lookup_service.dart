@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:mornye/models/track.dart';
+import 'package:mornye/services/relay_config.dart';
 import 'package:mornye/utils/logger.dart';
 
 final _log = AppLogger('PreviewLookup');
@@ -181,7 +182,23 @@ class PreviewLookupService {
     return trimmed;
   }
 
+  /// Relay-first, direct-on-failure: the lookup tries the built-in relay
+  /// (works without VPN) and falls back to the direct URL when the relay
+  /// fails, so with the user's VPN on the lookup still works.
   Future<Map<String, dynamic>?> _getJson(Uri uri) async {
+    final relayed = RelayConfig.apiUrl(uri);
+    if (relayed != uri) {
+      try {
+        final result = await _getJsonOnce(relayed);
+        if (result != null) return result;
+      } catch (e) {
+        _log.w('Relay lookup failed, retrying direct: $e');
+      }
+    }
+    return _getJsonOnce(uri);
+  }
+
+  Future<Map<String, dynamic>?> _getJsonOnce(Uri uri) async {
     final response = await _client
         .get(uri, headers: {'Accept': 'application/json'})
         .timeout(_timeout);

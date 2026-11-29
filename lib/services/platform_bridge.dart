@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
@@ -1130,6 +1131,14 @@ class PlatformBridge {
 
   static Future<void> setAllowPrivateNetwork(bool allowed) =>
       _invokeVoid('setAllowPrivateNetwork', {'allowed': allowed});
+
+  /// Built-in relay for music hosts blocked from Iran (relay-first,
+  /// direct-on-failure). Mirrors [setAllowPrivateNetwork].
+  static Future<void> setRelayOptions({
+    required bool enabled,
+    required String baseUrl,
+  }) =>
+      _invokeVoid('setRelayOptions', {'enabled': enabled, 'base_url': baseUrl});
 
   /// Reports domain ownership during native backend migration.
   static Future<Map<String, String>> getBackendImplementations({
@@ -2770,9 +2779,8 @@ class PlatformBridge {
       // their stable names, so playlists and sessions keep valid paths.
       final covers = Directory('${scanDir.path}/library_covers');
       await covers.create(recursive: true);
-      await File(
-        '${covers.path}/$libraryCoverRegenerateMarker',
-      ).writeAsString(DateTime.now().toIso8601String(), flush: true);
+      await File('${covers.path}/$libraryCoverRegenerateMarker')
+          .writeAsString(DateTime.now().toIso8601String(), flush: true);
       await setLibraryCoverCacheDir(covers.path);
     }
     if (isCancelled?.call() == true) {
