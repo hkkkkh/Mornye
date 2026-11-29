@@ -457,10 +457,9 @@ class AppSettings {
   final bool autoExportFailedDownloads;
   final String
   downloadNetworkMode; // 'any' = WiFi + Mobile, 'wifi_only' = WiFi only
-  final bool
-  networkCompatibilityMode; // Try HTTP + allow invalid TLS cert for API requests
-  final bool
-  allowLocalNetwork; // Allow requests to private/local network targets (local proxy / custom DNS)
+  final bool networkCompatibilityMode; // Try HTTP + allow invalid TLS cert for API requests
+  final bool allowLocalNetwork; // Allow requests to private/local network targets (local proxy / custom DNS)
+  final bool relayEnabled; // Use the built-in relay for music services blocked from Iran (no VPN needed)
   final String
   songLinkRegion; // SongLink userCountry region code used for platform lookup
   final bool nativeDownloadWorkerEnabled; // Android service-owned worker
@@ -491,12 +490,9 @@ class AppSettings {
   lyricsIncludeTranslationNetease; // Append translated lyrics (Netease)
   final bool
   lyricsIncludeRomanizationNetease; // Append romanized lyrics (Netease)
-  final bool
-  lyricsMultiPersonWordByWord; // Enable v1/v2 + [bg:] tags for Apple/QQ syllable lyrics
-  final bool
-  lyricsAppleElrcWordSync; // Preserve Apple Music inline word timestamps for eLRC-capable players
-  final String
-  musixmatchLanguage; // Optional ISO language code for Musixmatch localized lyrics
+  final bool lyricsMultiPersonWordByWord; // Enable v1/v2 + [bg:] tags for Apple/QQ syllable lyrics
+  final bool lyricsAppleElrcWordSync; // Preserve Apple Music inline word timestamps for eLRC-capable players
+  final String musixmatchLanguage; // Optional ISO language code for Musixmatch localized lyrics
 
   /// AI lyrics translation. The API key lives in secure storage, never here.
   final String lyricsAiProvider;
@@ -709,6 +705,7 @@ class AppSettings {
     this.downloadNetworkMode = 'any',
     this.networkCompatibilityMode = false,
     this.allowLocalNetwork = false,
+    this.relayEnabled = true,
     this.songLinkRegion = 'US',
     this.nativeDownloadWorkerEnabled = false,
     this.concurrentDownloads = 1,
@@ -920,6 +917,7 @@ class AppSettings {
     String? downloadNetworkMode,
     bool? networkCompatibilityMode,
     bool? allowLocalNetwork,
+    bool? relayEnabled,
     String? songLinkRegion,
     bool? nativeDownloadWorkerEnabled,
     int? concurrentDownloads,
@@ -1137,6 +1135,7 @@ class AppSettings {
       networkCompatibilityMode:
           networkCompatibilityMode ?? this.networkCompatibilityMode,
       allowLocalNetwork: allowLocalNetwork ?? this.allowLocalNetwork,
+      relayEnabled: relayEnabled ?? this.relayEnabled,
       songLinkRegion: songLinkRegion ?? this.songLinkRegion,
       nativeDownloadWorkerEnabled:
           nativeDownloadWorkerEnabled ?? this.nativeDownloadWorkerEnabled,

@@ -221,6 +221,7 @@ AppSettings _$AppSettingsFromJson(Map<String, dynamic> json) => AppSettings(
   downloadNetworkMode: json['downloadNetworkMode'] as String? ?? 'any',
   networkCompatibilityMode: json['networkCompatibilityMode'] as bool? ?? false,
   allowLocalNetwork: json['allowLocalNetwork'] as bool? ?? false,
+  relayEnabled: json['relayEnabled'] as bool? ?? true,
   songLinkRegion: json['songLinkRegion'] as String? ?? 'US',
   nativeDownloadWorkerEnabled:
       json['nativeDownloadWorkerEnabled'] as bool? ?? false,
@@ -414,6 +415,7 @@ Map<String, dynamic> _$AppSettingsToJson(
   'downloadNetworkMode': instance.downloadNetworkMode,
   'networkCompatibilityMode': instance.networkCompatibilityMode,
   'allowLocalNetwork': instance.allowLocalNetwork,
+  'relayEnabled': instance.relayEnabled,
   'songLinkRegion': instance.songLinkRegion,
   'nativeDownloadWorkerEnabled': instance.nativeDownloadWorkerEnabled,
   'concurrentDownloads': instance.concurrentDownloads,
