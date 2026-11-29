@@ -45,6 +45,28 @@ type BoxError = Box<dyn std::error::Error + Send + Sync>;
 type HyperResponse =
     <Client<pool::Connector, Full<Bytes>> as Service<Request<Full<Bytes>>>>::Response;
 
+/// Hosts that are reachable from Iran and must never go through the relay.
+const DIRECT_HOSTS: [&str; 3] = ["raw.githubusercontent.com", "github.com", "api.github.com"];
+/// Consecutive relay failures before the relay is treated as down.
+const RELAY_MAX_FAILURES: u32 = 3;
+/// How long the relay stays down after tripping the breaker.
+const RELAY_COOLDOWN_SECS: u64 = 60;
+
+/// Built-in relay settings (relay-first, direct-on-failure). The relay is
+/// an intermediary server the app uses to reach music hosts that are
+/// blocked from Iran; the user never supplies a proxy address.
+#[derive(Default)]
+struct RelayConfig {
+    enabled: bool,
+    base_url: String,
+}
+
+#[derive(Default)]
+struct RelayBreaker {
+    failures: u32,
+    cool_until: Option<Instant>,
+}
+
 /// These options belong to the native backend, never to extension JavaScript.
 pub struct NetworkOptions {
     pub extra_root_pem: Vec<u8>,
@@ -74,6 +96,8 @@ pub struct NetworkService {
     pool: Mutex<Arc<Pool>>,
     generation: AtomicU64,
     checks: Arc<CheckWake>,
+    relay_config: RwLock<RelayConfig>,
+    relay_breaker: Mutex<RelayBreaker>,
 }
 
 #[derive(Default)]
@@ -175,6 +199,8 @@ impl NetworkService {
             pool: Mutex::new(pool),
             generation: AtomicU64::new(0),
             checks: Arc::default(),
+            relay_config: RwLock::default(),
+            relay_breaker: Mutex::default(),
         }))
     }
 
@@ -213,6 +239,75 @@ impl NetworkService {
         ));
         // As with Go's transport update, active requests retain their options.
         // In particular this must not cancel unrelated extension downloads.
+    }
+
+    /// Built-in relay for music hosts blocked from Iran. Replacing the
+    /// config resets the breaker so a fixed relay is probed at once.
+    pub fn set_relay_options(&self, enabled: bool, base_url: &str) {
+        let base_url = base_url.trim_end_matches('/').to_owned();
+        *self.relay_config.write().expect("relay config lock") = RelayConfig { enabled, base_url };
+        *self.relay_breaker.lock().expect("relay breaker lock") = RelayBreaker::default();
+    }
+
+    /// Rewrite a request URL to the relay form, or None when the request
+    /// must go direct. Validation still runs on the original URL, so the
+    /// permission model is unchanged.
+    fn rewrite_for_relay(&self, url: &UrlParts) -> Option<UrlParts> {
+        let config = self.relay_config.read().expect("relay config lock");
+        if !config.enabled || config.base_url.is_empty() {
+            return None;
+        }
+        if url.scheme != "https" && url.scheme != "http" {
+            return None;
+        }
+        if DIRECT_HOSTS.contains(&url.hostname.as_str()) {
+            return None;
+        }
+        // The relay can never reach a private/local target; those stay
+        // direct (local proxy / custom DNS / LAN media servers).
+        if private_literal_or_local(&url.hostname) {
+            return None;
+        }
+        let base = UrlParts::parse(&config.base_url)?;
+        if base.scheme != "https" && base.scheme != "http" {
+            return None;
+        }
+        if url.hostname == base.hostname {
+            return None;
+        }
+        {
+            let breaker = self.relay_breaker.lock().expect("relay breaker lock");
+            if breaker.failures >= RELAY_MAX_FAILURES
+                && let Some(until) = breaker.cool_until
+                && Instant::now() < until
+            {
+                return None;
+            }
+        }
+        let mut target = format!(
+            "{}://{}/m/{}{}",
+            base.scheme,
+            base.authority(),
+            url.authority(),
+            url.escaped_path()
+        );
+        if url.force_query || !url.raw_query.is_empty() {
+            target.push('?');
+            target.push_str(&url.raw_query);
+        }
+        UrlParts::parse(&target)
+    }
+
+    fn record_relay_success(&self) {
+        *self.relay_breaker.lock().expect("relay breaker lock") = RelayBreaker::default();
+    }
+
+    fn record_relay_failure(&self) {
+        let mut breaker = self.relay_breaker.lock().expect("relay breaker lock");
+        breaker.failures += 1;
+        if breaker.failures >= RELAY_MAX_FAILURES {
+            breaker.cool_until = Some(Instant::now() + Duration::from_secs(RELAY_COOLDOWN_SECS));
+        }
     }
 
     pub fn reset_connections(&self) {
@@ -284,7 +379,7 @@ impl Drop for NetworkService {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct HttpRequest {
     pub url: String,
     #[serde(default)]
@@ -519,27 +614,66 @@ impl NetworkSession {
         Ok(response)
     }
 
+    /// Relay-first, direct-on-failure: a relayed attempt that fails (the
+    /// relay is down, or it reports its own failure) retries the same
+    /// request direct once, so the app still works with the user's VPN
+    /// when the relay is down.
     async fn execute_stream(
         &self,
         request: HttpRequest,
         pool: &Pool,
         compression: bool,
     ) -> Result<(HttpResponse, ResponseBody), String> {
+        match self
+            .execute_stream_attempt(request.clone(), pool, compression, true)
+            .await
+        {
+            Ok(result) => Ok(result),
+            Err(AttemptError::Relay(_)) => self
+                .execute_stream_attempt(request, pool, compression, false)
+                .await
+                .map_err(AttemptError::into_message),
+            Err(AttemptError::Fatal(message)) => Err(message),
+        }
+    }
+
+    async fn execute_stream_attempt(
+        &self,
+        request: HttpRequest,
+        pool: &Pool,
+        compression: bool,
+        use_relay: bool,
+    ) -> Result<(HttpResponse, ResponseBody), AttemptError> {
         let PreparedRequest {
             mut url,
             original,
+            relayed,
             mut method,
             mut body,
             mut headers,
             explicit_referer,
-        } = self.prepare_request(request, pool)?;
+        } = self
+            .prepare_request(request, pool, use_relay)
+            .map_err(AttemptError::Fatal)?;
         for redirects in 0..10 {
-            let uri = url.request_uri()?;
+            let uri = url.request_uri().map_err(AttemptError::Fatal)?;
             let permit = pool.acquire(&uri).await;
-            let (outgoing, gzip) = self.outgoing_headers(&headers, &url, &method, compression)?;
-            let (permit, response, response_url) = self
+            let (outgoing, gzip) = self
+                .outgoing_headers(&headers, &url, &method, compression)
+                .map_err(AttemptError::Fatal)?;
+            let (permit, response, response_url) = match self
                 .send(pool, &url, uri, &method, &body, permit, outgoing)
-                .await?;
+                .await
+            {
+                Ok(result) => result,
+                Err(error) => {
+                    if relayed {
+                        self.service.record_relay_failure();
+                        return Err(AttemptError::Relay(error));
+                    }
+                    return Err(AttemptError::Fatal(error));
+                }
+            };
             if !self.native_media {
                 self.cookies
                     .lock()
@@ -547,8 +681,26 @@ impl NetworkSession {
                     .store(&url, response.headers());
             }
             let status = response.status();
+            if relayed {
+                // A relayed request never redirects and never answers
+                // for the relay itself: a 3xx, a 502/503/504, or the
+                // relay's own error header all mean the relay failed,
+                // so the caller retries the same request direct.
+                let relay_failed = matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308)
+                    || matches!(status.as_u16(), 502 | 503 | 504)
+                    || response.headers().contains_key("x-relay-error");
+                if relay_failed {
+                    self.service.record_relay_failure();
+                    return Err(AttemptError::Relay(format!(
+                        "relay request failed with status {}",
+                        status.as_u16()
+                    )));
+                }
+            }
             if !self.follow_redirects && matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308) {
-                return Err("media redirect blocked: request a fresh descriptor".into());
+                return Err(AttemptError::Fatal(
+                    "media redirect blocked: request a fresh descriptor".into(),
+                ));
             }
             if matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308)
                 && let Some(location) = response
@@ -556,7 +708,9 @@ impl NetworkSession {
                     .get(header::LOCATION)
                     .filter(|value| !value.is_empty())
             {
-                let target = self.redirect_target(&url, location, pool)?;
+                let target = self
+                    .redirect_target(&url, location, pool)
+                    .map_err(AttemptError::Fatal)?;
                 if redirects < 9 {
                     update_explicit_cookies(&mut headers, response.headers());
                     if matches!(status.as_u16(), 301..=303) {
@@ -599,11 +753,21 @@ impl NetworkSession {
             }
             let (response_headers, small_http1, reader) = response_reader(response, gzip);
             let headers = canonical_headers(&response_headers);
+            if relayed {
+                self.service.record_relay_success();
+            }
+            // A relayed response came from the relay host: report the
+            // original URL, so extensions see the URL they asked for.
+            let reported_url = if relayed {
+                original.display_url()
+            } else {
+                response_url.display_url()
+            };
             return Ok((
                 HttpResponse {
                     status: status.as_u16(),
                     status_text: status.canonical_reason().unwrap_or("").into(),
-                    url: response_url.display_url(),
+                    url: reported_url,
                     headers,
                     body: Vec::new(),
                 },
@@ -621,9 +785,21 @@ impl NetworkSession {
         &self,
         request: HttpRequest,
         pool: &Pool,
+        use_relay: bool,
     ) -> Result<PreparedRequest, String> {
         let url = self.validate_target(&request.url, pool.allow_private, false)?;
         let original = url.clone();
+        // The rewrite happens after validation, so the permission model
+        // still runs on the original URL. `original` stays pre-rewrite:
+        // it is what the response reports and what redirect checks use.
+        let (url, relayed) = if use_relay {
+            match self.service.rewrite_for_relay(&url) {
+                Some(rewritten) => (rewritten, true),
+                None => (url, false),
+            }
+        } else {
+            (url, false)
+        };
         let method = Method::from_bytes(if request.method.is_empty() {
             b"GET"
         } else {
@@ -675,6 +851,7 @@ impl NetworkSession {
         Ok(PreparedRequest {
             url,
             original,
+            relayed,
             method,
             body,
             headers,
@@ -802,10 +979,27 @@ impl NetworkSession {
     }
 }
 
+/// What a single `execute_stream` attempt failed with. A relay failure
+/// retries the same request direct once; anything else is final.
+enum AttemptError {
+    Relay(String),
+    Fatal(String),
+}
+
+impl AttemptError {
+    fn into_message(self) -> String {
+        match self {
+            AttemptError::Relay(message) | AttemptError::Fatal(message) => message,
+        }
+    }
+}
+
 /// Request state that `execute_stream` carries and rewrites across redirects.
 struct PreparedRequest {
     url: UrlParts,
     original: UrlParts,
+    /// Whether the request URL was rewritten to the relay.
+    relayed: bool,
     method: Method,
     body: Bytes,
     headers: HeaderMap,
