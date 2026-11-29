@@ -217,6 +217,14 @@ impl ExtensionEnvironment {
         Ok(())
     }
 
+    /// Built-in relay for music hosts blocked from Iran (relay-first,
+    /// direct-on-failure). Mirrors `set_allow_private_network`.
+    pub fn set_relay_options(&self, enabled: bool, base_url: &str) -> Result<(), EnvironmentError> {
+        let _operation = self.enter()?;
+        self.network.set_relay_options(enabled, base_url);
+        Ok(())
+    }
+
     pub fn set_network_compatibility_options(
         &self,
         allow_http: bool,
