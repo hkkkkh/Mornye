@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -12,6 +13,7 @@ import 'package:mornye/models/metadata_separators.dart';
 import 'package:mornye/models/automix_options.dart';
 import 'package:mornye/constants/app_info.dart';
 import 'package:mornye/services/platform_bridge.dart';
+import 'package:mornye/services/relay_config.dart';
 import 'package:mornye/services/folder_path_template.dart';
 import 'package:mornye/services/download_file_recovery.dart';
 import 'package:mornye/services/secure_storage_options.dart';
@@ -290,20 +292,21 @@ class SettingsNotifier extends Notifier<AppSettings> {
     if (!PlatformBridge.supportsCoreBackend) return;
 
     await Future.wait([
-      PlatformBridge.setLyricsProviders(snapshot.lyricsProviders).catchError((
-        Object e,
-      ) {
-        _log.w('Failed to sync lyrics providers to backend: $e');
-      }),
-      PlatformBridge.setLyricsFetchOptions(
-        snapshot.lyricsFetchOptions,
-      ).catchError((Object e) {
-        _log.w('Failed to sync lyrics fetch options to backend: $e');
-      }),
+      PlatformBridge.setLyricsProviders(snapshot.lyricsProviders)
+          .catchError((Object e) {
+            _log.w('Failed to sync lyrics providers to backend: $e');
+          }),
+      PlatformBridge.setLyricsFetchOptions(snapshot.lyricsFetchOptions)
+          .catchError((Object e) {
+            _log.w('Failed to sync lyrics fetch options to backend: $e');
+          }),
     ]);
   }
 
   Future<void> _syncNetworkCompatibilitySettingsToBackend() async {
+    // The Dart-side relay wrappers (preview lookup, players) read this
+    // directly, so it is synced even when there is no core backend.
+    RelayConfig.enabled = state.relayEnabled;
     if (!PlatformBridge.supportsCoreBackend) return;
 
     final compatibilityMode = state.networkCompatibilityMode;
@@ -314,11 +317,16 @@ class SettingsNotifier extends Notifier<AppSettings> {
       ).catchError((Object e) {
         _log.w('Failed to sync network compatibility options to backend: $e');
       }),
-      PlatformBridge.setAllowPrivateNetwork(state.allowLocalNetwork).catchError(
-        (Object e) {
-          _log.w('Failed to sync allow local network option to backend: $e');
-        },
-      ),
+      PlatformBridge.setAllowPrivateNetwork(state.allowLocalNetwork)
+          .catchError((Object e) {
+            _log.w('Failed to sync allow local network option to backend: $e');
+          }),
+      PlatformBridge.setRelayOptions(
+        enabled: state.relayEnabled,
+        baseUrl: RelayConfig.baseUrl,
+      ).catchError((Object e) {
+        _log.w('Failed to sync relay options to backend: $e');
+      }),
     ]);
   }
 
@@ -1274,6 +1282,11 @@ class SettingsNotifier extends Notifier<AppSettings> {
 
   void setAllowLocalNetwork(bool enabled) {
     _commit(state.copyWith(allowLocalNetwork: enabled));
+    unawaited(_syncNetworkCompatibilitySettingsToBackend());
+  }
+
+  void setRelayEnabled(bool enabled) {
+    _commit(state.copyWith(relayEnabled: enabled));
     unawaited(_syncNetworkCompatibilitySettingsToBackend());
   }
 

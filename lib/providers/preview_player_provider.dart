@@ -7,6 +7,7 @@ import 'package:mornye/providers/music_player_provider.dart';
 import 'package:mornye/providers/system_volume_provider.dart';
 import 'package:mornye/services/platform_bridge.dart';
 import 'package:mornye/services/playback_deck.dart';
+import 'package:mornye/services/relay_config.dart';
 import 'package:mornye/services/system_volume_service.dart';
 import 'package:mornye/utils/desktop_platform.dart';
 import 'package:mornye/utils/logger.dart';
@@ -556,6 +557,10 @@ class PreviewPlayerController extends Notifier<PreviewPlayerState> {
   /// otherwise keep the button loading for the player's own, longer wait.
   static const _startTimeout = Duration(seconds: 10);
 
+  /// The relay attempt gets a shorter timeout than the direct one: the
+  /// relay is nearby, so a slow relay is worse than a direct retry.
+  static const _relayStartTimeout = Duration(seconds: 6);
+
   Future<void> _playOnPlayer(PlaybackDeck player, String url) async {
     // Same output setup as the other decks (media stream, release mode).
     // The deck gain mirrors the phone's system volume (kept current by the
@@ -569,7 +574,20 @@ class PreviewPlayerController extends Notifier<PreviewPlayerState> {
     await player.configureOutput();
     _systemVolume = isDesktopPlatform ? 1 : await _readSystemVolume();
     await player.setVolume(_systemVolume);
-    await player.setNetworkSource(url).timeout(_startTimeout);
+    // Relay-first, direct-on-failure: the preview streams through the
+    // built-in relay (works without VPN) and falls back to the direct
+    // URL when the relay fails, so with the user's VPN on it still plays.
+    final relayed = RelayConfig.audioUrl(url);
+    if (relayed != url) {
+      try {
+        await player.setNetworkSource(relayed).timeout(_relayStartTimeout);
+      } catch (e) {
+        _log.w('Relay preview failed, retrying direct: $e');
+        await player.setNetworkSource(url).timeout(_startTimeout);
+      }
+    } else {
+      await player.setNetworkSource(url).timeout(_startTimeout);
+    }
     await player.resume();
     _startVolumePolling();
   }
