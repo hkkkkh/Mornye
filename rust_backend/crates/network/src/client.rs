@@ -45,8 +45,6 @@ type BoxError = Box<dyn std::error::Error + Send + Sync>;
 type HyperResponse =
     <Client<pool::Connector, Full<Bytes>> as Service<Request<Full<Bytes>>>>::Response;
 
-/// Hosts that are reachable from Iran and must never go through the relay.
-const DIRECT_HOSTS: [&str; 3] = ["raw.githubusercontent.com", "github.com", "api.github.com"];
 /// Consecutive relay failures before the relay is treated as down.
 const RELAY_MAX_FAILURES: u32 = 3;
 /// How long the relay stays down after tripping the breaker.
@@ -258,9 +256,6 @@ impl NetworkService {
             return None;
         }
         if url.scheme != "https" && url.scheme != "http" {
-            return None;
-        }
-        if DIRECT_HOSTS.contains(&url.hostname.as_str()) {
             return None;
         }
         // The relay can never reach a private/local target; those stay
