@@ -214,6 +214,21 @@ pub(crate) static METHODS: &[Entry] = &[
             Ok(())
         }))
     }),
+    pool("setRelayOptions", |c, a| {
+        let enabled = a.bool("enabled", false);
+        let base_url = a.string("base_url", "");
+        null(c.rt.backend.update_settings(|settings| {
+            if let Some(manager) = settings.manager {
+                manager
+                    .environment()
+                    .set_relay_options(enabled, base_url.clone())
+                    .or_fail()?;
+            }
+            *settings.relay_enabled = enabled;
+            *settings.relay_base_url = base_url;
+            Ok(())
+        }))
+    }),
     pool("setNetworkCompatibilityOptions", |c, a| {
         let allowed = a.bool("allow_http", false);
         let insecure_tls = a.bool("insecure_tls", false);

@@ -33,6 +33,8 @@ struct Owner {
     logging_enabled: bool,
     allow_private_network: bool,
     allow_http_fallback: bool,
+    relay_enabled: bool,
+    relay_base_url: String,
     fallback_providers: Option<Vec<String>>,
     directory_scopes: HashMap<String, Arc<DownloadDirectoryScope>>,
     library_cover_scope: Option<Arc<DownloadDirectoryScope>>,
@@ -281,6 +283,9 @@ impl Backend {
                 .set_network_compatibility_options(owner.allow_http_fallback, false)
                 .or_fail()?;
             environment
+                .set_relay_options(owner.relay_enabled, owner.relay_base_url.clone())
+                .or_fail()?;
+            environment
                 .log_buffer()
                 .set_enabled(owner.logging_enabled)
                 .or_fail()?;
@@ -377,6 +382,8 @@ impl Backend {
             logging_enabled: &mut owner.logging_enabled,
             allow_private_network: &mut owner.allow_private_network,
             allow_http_fallback: &mut owner.allow_http_fallback,
+            relay_enabled: &mut owner.relay_enabled,
+            relay_base_url: &mut owner.relay_base_url,
             fallback_providers: &mut owner.fallback_providers,
         })
     }
@@ -654,6 +661,8 @@ pub(crate) struct OwnerSettings<'a> {
     pub(crate) logging_enabled: &'a mut bool,
     pub(crate) allow_private_network: &'a mut bool,
     pub(crate) allow_http_fallback: &'a mut bool,
+    pub(crate) relay_enabled: &'a mut bool,
+    pub(crate) relay_base_url: &'a mut String,
     pub(crate) fallback_providers: &'a mut Option<Vec<String>>,
 }
 
