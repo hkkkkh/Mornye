@@ -5669,6 +5669,18 @@
   "@downloadAllowLocalNetworkDisabled": {
     "description": "Subtitle when allow local network access is off"
   },
+  "downloadRelayEnabled": "Use Built-in Relay",
+  "@downloadRelayEnabled": {
+    "description": "Setting title for using the built-in relay for music services blocked from Iran"
+  },
+  "downloadRelayEnabledEnabled": "Music services are reachable through the built-in relay, no VPN needed",
+  "@downloadRelayEnabledEnabled": {
+    "description": "Subtitle when the built-in relay is on"
+  },
+  "downloadRelayEnabledDisabled": "Relay is off, music services need a VPN",
+  "@downloadRelayEnabledDisabled": {
+    "description": "Subtitle when the built-in relay is off"
+  },
   "downloadSelectServiceToEnable": "Select a provider with quality options to enable this option",
   "@downloadSelectServiceToEnable": {
     "description": "Subtitle when quality picker is disabled due to extension service"

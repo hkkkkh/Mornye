@@ -4999,6 +4999,18 @@
   "@downloadAllowLocalNetworkDisabled": {
     "description": "Subtitle when allow local network access is off"
   },
+  "downloadRelayEnabled": "استفاده از واسط داخلی",
+  "@downloadRelayEnabled": {
+    "description": "Setting title for using the built-in relay for music services blocked from Iran"
+  },
+  "downloadRelayEnabledEnabled": "سرویس‌های موسیقی از طریق واسط داخلی در دسترس‌اند، بدون نیاز به VPN",
+  "@downloadRelayEnabledEnabled": {
+    "description": "Subtitle when the built-in relay is on"
+  },
+  "downloadRelayEnabledDisabled": "واسط خاموش است، سرویس‌های موسیقی به VPN نیاز دارند",
+  "@downloadRelayEnabledDisabled": {
+    "description": "Subtitle when the built-in relay is off"
+  },
   "downloadSelectServiceToEnable": "برای فعال کردن این گزینه، یک ارائه‌دهنده با گزینه‌های کیفیت انتخاب کنید",
   "@downloadSelectServiceToEnable": {
     "description": "Subtitle when quality picker is disabled due to extension service"
