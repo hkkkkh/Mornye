@@ -192,6 +192,16 @@ impl ExtensionEnvironment {
             .map_err(Into::into)
     }
 
+    pub fn set_relay_options(
+        &self,
+        enabled: bool,
+        base_url: String,
+    ) -> Result<(), JsExtensionError> {
+        self.inner
+            .set_relay_options(enabled, &base_url)
+            .map_err(Into::into)
+    }
+
     pub fn set_network_compatibility_options(
         &self,
         allow_http: bool,
